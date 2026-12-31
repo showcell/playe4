@@ -41,16 +41,22 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 #out{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px}
 #out input{flex:1 1 100%;min-width:0;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}
 #out button{flex:1;background:#8c2f39}
+#lib{position:fixed;inset:0;z-index:9;background:#000;overflow:auto;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+#lib[hidden]{display:none}
+#items button{display:block;width:calc(100% - 12px);margin:4px 6px;padding:14px;text-align:left;word-break:break-all}
+#a .w{color:#888;font-size:.85em}#a .m{color:#777;text-decoration:line-through}#a b{color:#fff}
+#a small{display:block;color:#7cd;font-size:13px}
 </style>
 </head>
 <body>
+<div id="lib" hidden><div class="row"><button id="pick">폴더 선택</button><button id="files">파일 직접 선택</button><button id="libx">닫기</button></div><div id="items"></div></div>
 <div id="left">
 <div class="row r0">
-<label class="file">영상 열기<input type="file" id="fv" accept="video/*,.mkv"></label>
+<button id="open" style="background:#145a5a">📁 영상 열기</button><input type="file" id="fv" multiple>
 <label class="file">영어 자막<input type="file" id="fa" accept=".srt,.smi,.vtt"></label>
 <label class="file">한글 자막<input type="file" id="fb" accept=".srt,.smi,.vtt"></label>
 </div>
-<div class="row r6"><button id="xa">✕ 영어 자막 빼기</button><button id="xb">✕ 한글 자막 빼기</button></div>
+<div class="row r6"><button id="hint">👂 소리 힌트</button><button id="xa">✕ 영어 자막 빼기</button><button id="xb">✕ 한글 자막 빼기</button></div>
 <video id="v" playsinline></video>
 <div id="now"><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
 <div id="msg" role="status"></div>
@@ -161,7 +167,7 @@ function tick(){
     }
   }
   if(cur!==drawn){drawn=cur;mark();$('list').children[cur]?.scrollIntoView({block:'nearest'})}
-  if(A.length||B.length){$('a').textContent=$('ta').classList.contains('on')?at(A,t):'';$('b').textContent=$('tb').classList.contains('on')?at(B,t):''}
+  if(A.length||B.length){show($('ta').classList.contains('on')?at(A,t):'');$('b').textContent=$('tb').classList.contains('on')?at(B,t):''}
   $('time').textContent=fmt(t)+' / '+fmt(v.duration);
   if(v.duration)$('seek').value=t/v.duration*1000;
   $('play').textContent=v.paused?'▶':'⏸';
@@ -169,7 +175,7 @@ function tick(){
   requestAnimationFrame(tick);
 }
 
-$('fv').onchange=e=>{const f=e.target.files[0];if(!f)return;savePos();
+function openVideo(f){savePos();
   const key=f.name+'|'+f.size,last=load('last',null);
   if(restored&&last&&last.key!==key){A=[];B=[];offset=0;changed();saveSubs()}
   restored=false;vkey=key;name=f.name.replace(/\.\w+$/,'');v.src=URL.createObjectURL(f);say(f.name)};
@@ -305,6 +311,97 @@ v.addEventListener('loadedmetadata',()=>{
   const t=load('pos',{})[vkey];
   if(t>1&&t<v.duration-2){v.currentTime=t;cur=find(t);say(`마지막 위치 ${fmt(t)}부터 이어봅니다`)}
 });
+// 소리 힌트: 글자 규칙으로 추정 (음성 분석 아님)
+let hint=false,shown=null;
+const WEAK=new Set('a an the to of for and or but as at in on from with that than can do does did am is are was were be been have has had you your he him his her them us we i it me my our some would could should will'.split(' '));
+const SILENT=[[/^k(?=n)/i],[/^w(?=r)/i],[/(?<=m)b$/i],[/gh(?=t|$)/i],[/(?<=^(lis|of|fas))t(?=en)/i],[/(?<=^(cas|whis))t(?=le)/i],[/(?<=^(ta|wa|ha|ca))l(?=[kfm])/i],[/(?<=^(cou|wou|shou))l(?=d)/i],[/(?<=^(dou|de))b(?=t)/i],[/^h(?=our|onest)/i]];
+const REDUCE={'going to':'gonna','want to':'wanna','got to':'gotta','have to':'hafta','kind of':'kinda','out of':'outta','did you':'didja','would you':'wouldja','got a':'gotta','let me':'lemme','give me':'gimme'};
+function show(text){
+  const key=hint+text;if(key===shown)return;shown=key;
+  const a=$('a');
+  if(!hint){a.textContent=text;return}
+  const words=text.split(/\s+/).filter(Boolean),bare=words.map(w=>w.toLowerCase().replace(/[^a-z']/g,''));
+  a.replaceChildren();
+  words.forEach((w,i)=>{
+    const el=document.createElement(WEAK.has(bare[i])?'span':'b');
+    if(WEAK.has(bare[i]))el.className='w';
+    let m=null;for(const [re] of SILENT){m=w.match(re);if(m)break}
+    if(m){const x=document.createElement('span');x.className='m';x.textContent=m[0];el.append(w.slice(0,m.index),x,w.slice(m.index+m[0].length))}else el.textContent=w;
+    const link=/([bcdfgjklmnpqstvxz]|[bcdfgklmnpstvz]e)$/i.test(w)&&/^[aeiou]/.test(bare[i+1]||'');
+    a.append(el,link?'‿':' ');
+  });
+  const all=bare.join(' '),notes=Object.keys(REDUCE).filter(k=>(' '+all+' ').includes(' '+k+' ')).map(k=>`${k} → ${REDUCE[k]}`);
+  if(notes.length){const n=document.createElement('small');n.textContent=notes.join(' · ');a.append(n)}
+}
+$('hint').onclick=()=>{hint=!hint;$('hint').classList.toggle('on',hint);if(hint)say('굵게=또렷 · 회색=약하게 · ‿=연음 · 취소선=묵음 (추정)')};
+
+// 영화 폴더와 자막 자동 불러오기
+const isVideo=n=>/\.(mp4|mkv|webm|m4v|mov)$/i.test(n),isSub=n=>/\.(srt|smi|vtt)$/i.test(n);
+const stem=n=>n.replace(/\.\w+$/,'').toLowerCase();
+const korean=list=>{const t=list.map(c=>c.t).join('');return (t.match(/[가-힣]/g)||[]).length>t.length*.2};
+async function openWithSubs(video,subs,only){
+  const mine=subs.filter(f=>stem(f.name).startsWith(stem(video.name)));
+  if(!mine.length&&only)mine.push(...subs);
+  let en=null,ko=null;
+  for(const f of mine){
+    const text=decode(await f.arrayBuffer());
+    for(const list of [parse(text,'a'),parse(text,'b')]){
+      if(!list.length)continue;
+      if(korean(list))ko=ko||list;else en=en||list;
+    }
+  }
+  openVideo(video);
+  if(en||ko){A=en||[];B=ko||[];offset=0;restored=false;changed();saveSubs()}
+  say(video.name+(en||ko?` · 자막 ${[en&&'영어',ko&&'한글'].filter(Boolean).join('·')} 불러옴`:' · 이름이 같은 자막이 없습니다'));
+}
+$('fv').onchange=e=>{
+  const all=[...e.target.files],video=all.find(f=>isVideo(f.name)||f.type.startsWith('video'));
+  e.target.value='';
+  if(video){$('lib').hidden=true;openWithSubs(video,all.filter(f=>isSub(f.name)),true)}else say('영상 파일을 골라주세요');
+};
+function db(mode,value){
+  return new Promise((ok,no)=>{
+    const r=indexedDB.open('player',1);
+    r.onupgradeneeded=()=>r.result.createObjectStore('kv');
+    r.onerror=()=>no(r.error);
+    r.onsuccess=()=>{const st=r.result.transaction('kv',mode).objectStore('kv'),q=mode=='readwrite'?st.put(value,'dir'):st.get('dir');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)};
+  });
+}
+let root=null;
+db('readonly').then(h=>root=h||null).catch(()=>{});
+const item=(label,fn)=>{const b=document.createElement('button');b.textContent=label;b.onclick=fn;return b};
+async function browse(dir,up){
+  const dirs=[],vids=[],subs=[];
+  for await(const h of dir.values()){
+    if(h.kind=='directory')dirs.push(h);else if(isVideo(h.name))vids.push(h);else if(isSub(h.name))subs.push(h);
+  }
+  const by=(x,y)=>x.name.localeCompare(y.name,'ko');
+  const els=up?[item('⬆ 위 폴더',()=>browse(...up))]:[];
+  els.push(...dirs.sort(by).map(d=>item('📁 '+d.name,()=>browse(d,[dir,up]))));
+  els.push(...vids.sort(by).map(h=>item('🎬 '+h.name,async()=>{
+    $('lib').hidden=true;
+    openWithSubs(await h.getFile(),await Promise.all(subs.map(x=>x.getFile())),vids.length==1);
+  })));
+  if(!els.length)els.push(item('영상이 없습니다. 다른 폴더를 선택하세요',()=>$('pick').click()));
+  $('items').replaceChildren(...els);
+}
+$('open').onclick=async()=>{
+  if(!window.showDirectoryPicker)return $('fv').click();
+  $('lib').hidden=false;
+  $('items').replaceChildren();
+  if(!root)return $('items').append(item('영화를 넣어둔 폴더를 한 번만 선택하세요',()=>$('pick').click()));
+  try{
+    if(await root.requestPermission({mode:'read'})!='granted')throw 0;
+    await browse(root);
+  }catch(e){$('items').replaceChildren(item('폴더를 다시 선택하세요',()=>$('pick').click()))}
+};
+$('pick').onclick=async()=>{
+  try{root=await showDirectoryPicker()}catch(e){return}
+  db('readwrite',root).catch(()=>{});
+  browse(root);
+};
+$('files').onclick=()=>$('fv').click();
+$('libx').onclick=()=>$('lib').hidden=true;
 render();
 {
   const sub=load('subs',null),last=load('last',null);
