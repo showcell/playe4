@@ -35,12 +35,12 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 #left>*{flex-shrink:0}video{max-height:42%;height:auto}
 #list{height:100%;border-top:0;border-left:1px solid #333}}
 .r0 .file{background:#145a5a}.r1 button{background:#1d4f91}.r2 button,.r2 select{background:#1e6b3a}
-.r3 button,.r3 select{background:#5b3a8e}.r4 button{background:#8a5316}.r5 button{background:#8c2f39}.ai button{background:#a0266f}
+.r3 button,.r3 select{background:#5b3a8e}.r4 button{background:#8a5316}.r5 button{background:#8c2f39}
 #msg button{background:#8c2f39}
-#box{margin:3px 6px;padding:8px;background:#161616;border:1px solid #a0266f;border-radius:8px;max-height:35vh;overflow:auto}
-#box[hidden],#keyrow[hidden]{display:none}
-#ans{white-space:pre-wrap;user-select:text;margin-bottom:6px}
-#keyrow{display:flex;gap:4px;margin-bottom:6px}#key{flex:1;min-width:0;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}
+.r6 button{background:#444c5c}
+#out{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px}
+#out input{flex:1 1 100%;min-width:0;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}
+#out button{flex:1;background:#8c2f39}
 </style>
 </head>
 <body>
@@ -50,15 +50,11 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 <label class="file">영어 자막<input type="file" id="fa" accept=".srt,.smi,.vtt"></label>
 <label class="file">한글 자막<input type="file" id="fb" accept=".srt,.smi,.vtt"></label>
 </div>
+<div class="row r6"><button id="xa">✕ 영어 자막 빼기</button><button id="xb">✕ 한글 자막 빼기</button></div>
 <video id="v" playsinline></video>
 <div id="now"><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
-<div class="row ai"><button id="g">🔍 AI</button></div>
-<div id="box" hidden>
-<div id="ans"></div>
-<div id="keyrow" hidden><input id="key" type="password" placeholder="Gemini API 키 붙여넣기" autocomplete="off"><button id="keyok">저장</button></div>
-<button id="close">닫기</button>
-</div>
 <div id="msg" role="status"></div>
+<div id="out"></div>
 <div class="row ctl"><input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치"></div>
 <div id="time" class="ctl" style="text-align:center;font-size:12px"></div>
 <div class="row ctl r1">
@@ -173,14 +169,17 @@ function tick(){
   requestAnimationFrame(tick);
 }
 
-$('fv').onchange=e=>{const f=e.target.files[0];if(!f)return;name=f.name.replace(/\.\w+$/,'');v.src=URL.createObjectURL(f);say(f.name)};
+$('fv').onchange=e=>{const f=e.target.files[0];if(!f)return;savePos();
+  const key=f.name+'|'+f.size,last=load('last',null);
+  if(restored&&last&&last.key!==key){A=[];B=[];offset=0;changed();saveSubs()}
+  restored=false;vkey=key;name=f.name.replace(/\.\w+$/,'');v.src=URL.createObjectURL(f);say(f.name)};
 v.onerror=()=>say('이 브라우저가 재생하지 못하는 형식입니다. MP4(H.264 + AAC)로 바꿔주세요.');
 for(const [id,slot] of [['fa','a'],['fb','b']])$(id).onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   const list=parse(decode(await f.arrayBuffer()),slot);
   if(slot=='a')A=list;else B=list;
   cur=-1;S=E=null;looping=false;$('ab').classList.remove('on');render();
-  say(list.length?`자막 ${list.length}줄을 불러왔습니다`:'자막을 읽지 못했습니다. SRT, SMI, VTT 파일인지 확인해주세요.');
+  restored=false;saveSubs();say(list.length?`자막 ${list.length}줄을 불러왔습니다`:'자막을 읽지 못했습니다. SRT, SMI, VTT 파일인지 확인해주세요.');
 };
 const here=()=>cur>=0?cur:find(v.currentTime);
 $('prev').onclick=()=>go(Math.max(0,here()-1));
@@ -200,7 +199,7 @@ $('sa').onclick=()=>{const i=here();if(i<0)return say('자막을 먼저 선택�
 $('sb').onclick=()=>{const i=here();if(i<0)return say('자막을 먼저 선택해주세요');E=i;if(S===null||S>E)S=E;range()};
 $('ab').onclick=()=>{if(S===null)return say('구간 시작과 끝을 먼저 정해주세요');looping=!looping;$('ab').classList.toggle('on',looping);if(looping)go(S)};
 $('clear').onclick=()=>{S=E=null;looping=false;$('ab').classList.remove('on');range()};
-for(const [id,d] of [['om',-.5],['op',.5]])$(id).onclick=()=>{offset+=d;render();say(`자막 싱크 ${offset>0?'+':''}${offset}초 (+는 자막을 늦춤)`)};
+for(const [id,d] of [['om',-.5],['op',.5]])$(id).onclick=()=>{offset+=d;render();saveSubs();say(`자막 싱크 ${offset>0?'+':''}${offset}초 (+는 자막을 늦춤)`)};
 
 async function save(filename,data){
   try{
@@ -214,7 +213,6 @@ async function save(filename,data){
     say(filename+' 저장 완료');
   }catch(e){say('저장하지 못했습니다 ('+(e.code||e.message)+'). 브라우저에서 다시 시도해주세요.')}
 }
-const safe=()=>name.slice(0,40)+'_'+fmt(start(main()[S])).replace(/:/g,'-');
 // 클립: 화면을 캔버스에 자막과 함께 그리며 실시간으로 녹화
 const cv=document.createElement('canvas'),g=cv.getContext('2d');
 let ac,dest;
@@ -250,7 +248,7 @@ $('clip').onclick=async()=>{
   if(S===null){const i=here();if(i<0||!v.videoWidth)return say('영상과 자막을 연 뒤 문장을 선택해주세요');S=E=i;mark()}
   if(!v.videoWidth)return say('영상을 먼저 열어주세요');
   if(!window.MediaRecorder||!cv.captureStream)return say('이 브라우저는 클립 녹화를 지원하지 않습니다. Chrome이나 삼성 인터넷에서 열어주세요.');
-  const from=Math.max(0,start(main()[S])-.2),until=end(main()[E??S])+.2,filename=safe();
+  const from=Math.max(0,start(main()[S])-.2),until=end(main()[E??S])+.2,memo=memoOf();
   if(!ac){ac=new AudioContext();dest=ac.createMediaStreamDestination();const src=ac.createMediaElementSource(v);src.connect(dest);src.connect(ac.destination)}
   await ac.resume();
   v.pause();v.playbackRate=1;$('rate').value='1';
@@ -263,52 +261,57 @@ $('clip').onclick=async()=>{
   r.onstop=()=>{
     const done=rec;rec=null;$('clip').textContent='🎬 클립 저장';
     if(done.cancel)return say('녹화를 취소했습니다');
-    const blob=new Blob(parts,{type}),file=filename+(type.includes('mp4')?'.mp4':'.webm');
-    say('녹화 완료. 아래 버튼을 눌러 저장하세요.');
-    const b=document.createElement('button');b.textContent='⬇ '+file;b.onclick=()=>save(file,blob);$('msg').append(' ',b);
+    const blob=new Blob(parts,{type}),ext=type.includes('mp4')?'.mp4':'.webm',d=new Date(),n=x=>String(x).padStart(2,'0');
+    const when=`${d.getFullYear()}-${n(d.getMonth()+1)}-${n(d.getDate())}_${n(d.getHours())}-${n(d.getMinutes())}-${n(d.getSeconds())}`;
+    const input=document.createElement('input'),btn=document.createElement('button'),no=document.createElement('button');
+    input.value=memo;input.setAttribute('aria-label','클립 메모');btn.textContent='⬇ 클립 저장';no.textContent='닫기';
+    btn.onclick=()=>{const m=tidy(input.value);save(when+(m?'_'+m:'')+ext,blob)};
+    no.onclick=()=>$('out').replaceChildren();
+    $('out').replaceChildren(input,btn,no);
+    say('녹화 완료. 메모를 고칠 수 있습니다.');
   };
   rec={r,until,cancel:false};draw();r.start();v.play();
   $('clip').textContent='녹화 취소';say('녹화 중입니다. 화면을 켜 두세요.');
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec){rec.cancel=true;stop()}});
-const getKey=()=>{try{return localStorage.getItem('gkey')||''}catch(e){return ''}};
-const answers={};let asked='';
-function needKey(msg){$('ans').textContent=msg;$('keyrow').hidden=false}
-async function ask(line){
-  asked=line;$('box').hidden=false;$('keyrow').hidden=true;
-  if(answers[line])return $('ans').textContent=answers[line];
-  const key=getKey();
-  if(!key)return needKey('처음 한 번만 키가 필요합니다. aistudio.google.com/apikey 에서 무료 API 키를 만들어 아래에 붙여넣으세요.');
-  $('ans').textContent='AI가 답하는 중…';
-  try{
-    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{method:'POST',
-      headers:{'Content-Type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({contents:[{parts:[{text:`영화 영어 대사 "${line}" 를 설명해줘. 자연스러운 뜻, 핵심 표현, 예문 2개. 한국어로 짧게, 마크다운 기호 없이.`}]}]})});
-    const d=await r.json();
-    if(!r.ok){
-      const m=d.error?.message||r.status;
-      if(r.status==401||r.status==403||/api key/i.test(m))return needKey('키를 확인해주세요: '+m);
-      throw new Error(r.status==429?'무료 사용 한도를 넘었습니다. 잠시 후 다시 눌러주세요.':m);
-    }
-    const t=(d.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
-    if(!t)throw new Error('답이 비어 있습니다');
-    answers[line]=t;
-    if(asked==line)$('ans').textContent=t;
-  }catch(e){if(asked==line)$('ans').textContent='AI 답을 받지 못했습니다: '+e.message}
+// 파일 이름에 못 쓰는 글자 제거
+function tidy(t){return t.replace(/[\\/:*?"<>|.\n\r]+/g,' ').replace(/\s+/g,' ').trim().slice(0,40)}
+function memoOf(){
+  const L=main().slice(S,(E??S)+1);
+  return tidy(L.map(c=>c.t).join(' ').split(/\s+/).slice(0,7).join(' '));
 }
-$('g').onclick=()=>{
-  const c=main()[cur>=0?cur:find(v.currentTime)];
-  const line=(String(getSelection()).trim()||at(A,v.currentTime)||(A.length&&c?c.t:'')).replace(/\n/g,' ');
-  if(!line)return say('영어 자막을 열고 문장을 선택해주세요');
-  v.pause();ask(line);
-};
-$('keyok').onclick=()=>{
-  const k=$('key').value.trim();if(!k)return;
-  try{localStorage.setItem('gkey',k)}catch(e){return say('키를 저장하지 못했습니다')}
-  $('key').value='';ask(asked);
-};
-$('close').onclick=()=>$('box').hidden=true;
-render();tick();
+// 마지막 위치와 자막 기억
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const store=(k,x)=>{try{localStorage.setItem(k,JSON.stringify(x))}catch(e){say('저장 공간이 부족해 기억하지 못했습니다')}};
+let vkey='',restored=false,saved=0;
+function savePos(){
+  if(!vkey||rec||v.readyState<1||v.currentTime<1)return;
+  const pos=load('pos',{});pos[vkey]=v.ended?0:v.currentTime;store('pos',pos);
+  store('last',{key:vkey,name,t:pos[vkey]});
+}
+const saveSubs=()=>store('subs',{A,B,offset});
+function changed(){cur=-1;S=E=null;looping=false;$('ab').classList.remove('on');$('a').textContent=$('b').textContent='';render()}
+function drop(slot){
+  if(rec)return say('녹화 중에는 뺄 수 없습니다');
+  if(slot=='a'){A=[];$('fa').value=''}else{B=[];$('fb').value=''}
+  changed();saveSubs();say((slot=='a'?'영어':'한글')+' 자막을 뺐습니다');
+}
+$('xa').onclick=()=>drop('a');$('xb').onclick=()=>drop('b');
+v.addEventListener('timeupdate',()=>{if(Date.now()-saved>2000){saved=Date.now();savePos()}});
+v.addEventListener('pause',savePos);
+addEventListener('pagehide',savePos);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)savePos()});
+v.addEventListener('loadedmetadata',()=>{
+  const t=load('pos',{})[vkey];
+  if(t>1&&t<v.duration-2){v.currentTime=t;cur=find(t);say(`마지막 위치 ${fmt(t)}부터 이어봅니다`)}
+});
+render();
+{
+  const sub=load('subs',null),last=load('last',null);
+  if(sub&&(sub.A.length||sub.B.length)){A=sub.A;B=sub.B;offset=sub.offset||0;restored=true;render()}
+  if(last){cur=find(last.t);say(`마지막 영상: ${last.name} (${fmt(last.t)}) · 영상 열기로 다시 선택하세요`)}
+}
+tick();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
 </body>
