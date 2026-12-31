@@ -49,6 +49,7 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 #words{height:0;position:relative;z-index:2;align-self:stretch;flex:none}
 #words div{position:absolute;top:4px;left:6px;max-width:70%;white-space:pre-line;font-size:13px;line-height:1.5;background:#000a;color:#8ef;border-radius:6px;padding:0 6px;pointer-events:none}
 #words div:empty{display:none}
+#lv{display:block;font-size:12px;color:#fc6}.cue.off{display:none}
 </style>
 </head>
 <body>
@@ -59,10 +60,10 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 <label class="file">영어 자막<input type="file" id="fa" accept=".srt,.smi,.vtt"></label>
 <label class="file">한글 자막<input type="file" id="fb" accept=".srt,.smi,.vtt"></label>
 </div>
-<div class="row r6"><button id="hint">👂 소리 힌트</button><button id="xa">✕ 영어 자막 빼기</button><button id="xb">✕ 한글 자막 빼기</button></div>
+<div class="row r6"><button id="star">⭐ 필수만</button><button id="hint">👂 소리 힌트</button><button id="xa">✕ 영어 자막 빼기</button><button id="xb">✕ 한글 자막 빼기</button></div>
 <div id="words"><div></div></div>
 <video id="v" playsinline></video>
-<div id="now"><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
+<div id="now"><span id="lv"></span><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
 <div id="msg" role="status"></div>
 <div id="out"></div>
 <div class="row ctl"><input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치"></div>
@@ -133,7 +134,7 @@ const pair=c=>A.length?B.filter(x=>{const m=(x.s+x.e)/2;return m>=c.s&&m<c.e}).m
 function render(){
   $('list').replaceChildren(...main().map((c,i)=>{
     const d=document.createElement('div'),m=document.createElement('small'),k=document.createElement('span');
-    d.className='cue';m.textContent=fmt(start(c));k.textContent=pair(c);
+    d.className='cue';m.textContent=fmt(start(c))+(A.length?' · '+LABEL[level(c.t)]:'');if(!ok(i))d.classList.add('off');k.textContent=pair(c);
     d.append(m,c.t,k);d.onclick=()=>go(i);return d;
   }));
   mark();drawn=-2;
@@ -162,16 +163,16 @@ function tick(){
       const n=+$('count').value;
       if(mode=='stop'){held=cur;v.pause();v.currentTime=Math.max(0,end(c)-.05)}
       else if(!n||reps<n){reps++;v.currentTime=Math.max(0,start(c))}
-      else if(L[cur+1])go(cur+1);
+      else if(L[step(cur,1)])go(step(cur,1));
     }else{
       const i=find(t);
       if(i!=cur&&!(mode!='flow'&&mode!='skip'&&c&&t<end(c))){cur=i;reps=1}
-      const nx=L[cur+1];
-      if(mode=='skip'&&nx&&(cur<0||t>end(L[cur])+.2)&&start(nx)-t>1)v.currentTime=start(nx)-.2;
+      const nx=L[step(cur,1)];
+      if(mode=='skip'&&nx&&(cur<0||!ok(cur)||t>end(L[cur])+.2)&&start(nx)-t>1)v.currentTime=start(nx)-.2;
     }
   }
   if(cur!==drawn){drawn=cur;mark();$('list').children[cur]?.scrollIntoView({block:'nearest'})}
-  if(A.length||B.length){show($('ta').classList.contains('on')?at(A,t):'');$('b').textContent=$('tb').classList.contains('on')?kText(t):'';showWords(at(A,t))}
+  if(A.length||B.length){show($('ta').classList.contains('on')?at(A,t):'');$('b').textContent=$('tb').classList.contains('on')?kText(t):'';showWords(at(A,t));{const l=at(A,t),x=l?LABEL[level(l)]:'';if($('lv').textContent!==x)$('lv').textContent=x}}
   $('time').textContent=fmt(t)+' / '+fmt(v.duration);
   if(v.duration)$('seek').value=t/v.duration*1000;
   $('play').textContent=v.paused?'▶':'⏸';
@@ -192,8 +193,8 @@ for(const [id,slot] of [['fa','a'],['fb','b']])$(id).onchange=async e=>{
   restored=false;saveSubs();say(list.length?`자막 ${list.length}줄을 불러왔습니다`:'자막을 읽지 못했습니다. SRT, SMI, VTT 파일인지 확인해주세요.');
 };
 const here=()=>cur>=0?cur:find(v.currentTime);
-$('prev').onclick=()=>go(Math.max(0,here()-1));
-$('next').onclick=()=>go(here()+1);
+$('prev').onclick=()=>go(step(here(),-1));
+$('next').onclick=()=>go(step(here(),1));
 $('again').onclick=()=>go(here());
 $('back').onclick=()=>{v.currentTime-=5;cur=find(v.currentTime)};
 $('fwd').onclick=()=>{v.currentTime+=5;cur=find(v.currentTime)};
@@ -450,6 +451,26 @@ addEventListener('keydown',e=>{
   if(!act||rec)return;
   e.preventDefault();document.activeElement?.blur();act();
 });
+// 표현 중요도 (자주 쓰는 회화 표현 목록 + 단어 빈도로 추정)
+const PHRASE=new RegExp("\\b(gotta|gonna|wanna|i got|i've got|you got|going to|want to|have to|got to|need to|let me|let's|you know|i mean|i think|i guess|what's up|come on|figure out|find out|hang on|hold on|work out|give up|what if|how about|how come|why don't|would rather|used to|supposed to|about to|as long as|no way|my bad|make sure|sounds good|take care|never mind|it depends|i'm afraid|do you mind|would you|could you|can i|can you|feel like|kind of|end up|turn out|deal with|pick up|show up|set up|run into|get over|get out|looking for|look at|check out|are you okay|you okay|what do you mean|i'm sorry|thank you|no problem|that's it|of course|right now|not really|by the way|at least|i don't know|what are you|there you go|you're right|trust me|calm down|shut up|hurry up|wake up|go ahead)\\b","i");
+const LABEL={3:'⭐ 필수표현 · 외우기',2:'△ 필수는 아님',1:'▷ 이해만 하고 넘어가기'};
+const levels=new Map();
+function level(t){
+  if(levels.has(t))return levels.get(t);
+  const line=t.replace(/’/g,"'").replace(/\s+/g,' '),words=line.match(/[A-Za-z']+/g)||[];
+  const rare=words.filter((w,i)=>w.length>3&&!w.includes("'")&&(i==0||w[0]!==w[0].toUpperCase())&&!known(w.toLowerCase())).length;
+  const n=words.length,hit=PHRASE.test(line);
+  const x=hit&&rare==0&&n<=14?3:(rare<=1&&n<=14&&(hit||n>=3))?2:1;
+  levels.set(t,x);return x;
+}
+let onlyStar=false;
+function ok(i){const c=main()[i];return !onlyStar||!A.length||(!!c&&level(c.t)==3)}
+function step(i,d){const L=main();for(let j=i+d;j>=0&&j<L.length;j+=d)if(ok(j))return j;return -1}
+$('star').onclick=()=>{
+  if(!A.length)return say('영어 자막을 먼저 열어주세요');
+  onlyStar=!onlyStar;$('star').classList.toggle('on',onlyStar);render();
+  say(onlyStar?`필수표현 ${A.filter(c=>level(c.t)==3).length}개 / 전체 ${A.length}줄`:'전체 자막을 봅니다');
+};
 render();
 {
   const sub=load('subs',null),last=load('last',null);
