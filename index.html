@@ -37,6 +37,10 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 .r0 .file{background:#145a5a}.r1 button{background:#1d4f91}.r2 button,.r2 select{background:#1e6b3a}
 .r3 button,.r3 select{background:#5b3a8e}.r4 button{background:#8a5316}.r5 button{background:#8c2f39}.ai button{background:#a0266f}
 #msg button{background:#8c2f39}
+#box{margin:3px 6px;padding:8px;background:#161616;border:1px solid #a0266f;border-radius:8px;max-height:35vh;overflow:auto}
+#box[hidden],#keyrow[hidden]{display:none}
+#ans{white-space:pre-wrap;user-select:text;margin-bottom:6px}
+#keyrow{display:flex;gap:4px;margin-bottom:6px}#key{flex:1;min-width:0;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}
 </style>
 </head>
 <body>
@@ -48,7 +52,12 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 </div>
 <video id="v" playsinline></video>
 <div id="now"><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
-<div class="row ai"><button id="g">🔍 AI 검색</button><button id="cl">Claude에게</button></div>
+<div class="row ai"><button id="g">🔍 AI</button></div>
+<div id="box" hidden>
+<div id="ans"></div>
+<div id="keyrow" hidden><input id="key" type="password" placeholder="Gemini API 키 붙여넣기" autocomplete="off"><button id="keyok">저장</button></div>
+<button id="close">닫기</button>
+</div>
 <div id="msg" role="status"></div>
 <div class="row ctl"><input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치"></div>
 <div id="time" class="ctl" style="text-align:center;font-size:12px"></div>
@@ -262,15 +271,43 @@ $('clip').onclick=async()=>{
   $('clip').textContent='녹화 취소';say('녹화 중입니다. 화면을 켜 두세요.');
 };
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&rec){rec.cancel=true;stop()}});
-function ask(base){
-  const c=main()[cur>=0?cur:find(v.currentTime)];
-  const line=String(getSelection()).trim()||at(A,v.currentTime)||(A.length&&c?c.t:'');
-  if(!line)return say('영어 자막을 열고 문장을 선택해주세요');
-  v.pause();
-  window.open(base+encodeURIComponent(`영어 대사 "${line.replace(/\n/g,' ')}" 의 뜻, 핵심 표현, 비슷한 예문 2개를 한국어로 짧게 설명해줘`),'_blank');
+const getKey=()=>{try{return localStorage.getItem('gkey')||''}catch(e){return ''}};
+const answers={};let asked='';
+function needKey(msg){$('ans').textContent=msg;$('keyrow').hidden=false}
+async function ask(line){
+  asked=line;$('box').hidden=false;$('keyrow').hidden=true;
+  if(answers[line])return $('ans').textContent=answers[line];
+  const key=getKey();
+  if(!key)return needKey('처음 한 번만 키가 필요합니다. aistudio.google.com/apikey 에서 무료 API 키를 만들어 아래에 붙여넣으세요.');
+  $('ans').textContent='AI가 답하는 중…';
+  try{
+    const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',{method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({contents:[{parts:[{text:`영화 영어 대사 "${line}" 를 설명해줘. 자연스러운 뜻, 핵심 표현, 예문 2개. 한국어로 짧게, 마크다운 기호 없이.`}]}]})});
+    const d=await r.json();
+    if(!r.ok){
+      const m=d.error?.message||r.status;
+      if(r.status==401||r.status==403||/api key/i.test(m))return needKey('키를 확인해주세요: '+m);
+      throw new Error(r.status==429?'무료 사용 한도를 넘었습니다. 잠시 후 다시 눌러주세요.':m);
+    }
+    const t=(d.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim();
+    if(!t)throw new Error('답이 비어 있습니다');
+    answers[line]=t;
+    if(asked==line)$('ans').textContent=t;
+  }catch(e){if(asked==line)$('ans').textContent='AI 답을 받지 못했습니다: '+e.message}
 }
-$('g').onclick=()=>ask('https://www.google.com/search?udm=50&q=');
-$('cl').onclick=()=>ask('https://claude.ai/new?q=');
+$('g').onclick=()=>{
+  const c=main()[cur>=0?cur:find(v.currentTime)];
+  const line=(String(getSelection()).trim()||at(A,v.currentTime)||(A.length&&c?c.t:'')).replace(/\n/g,' ');
+  if(!line)return say('영어 자막을 열고 문장을 선택해주세요');
+  v.pause();ask(line);
+};
+$('keyok').onclick=()=>{
+  const k=$('key').value.trim();if(!k)return;
+  try{localStorage.setItem('gkey',k)}catch(e){return say('키를 저장하지 못했습니다')}
+  $('key').value='';ask(asked);
+};
+$('close').onclick=()=>$('box').hidden=true;
 render();tick();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
