@@ -53,12 +53,8 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 #memo{width:100%;min-width:0;background:#222;color:#eee;border:1px solid #8c2f39;border-radius:8px;padding:8px}
 #wm,#wn{background:#806b00}#list.quiz .cue{color:transparent;text-shadow:0 0 9px #fff}
 #a .blank{display:inline-block;border-bottom:2px solid #888;color:transparent;cursor:pointer;margin:0 3px}
-#listen{background:#a0266f}
-#ana{margin:3px 6px;padding:8px;background:#161616;border:1px solid #a0266f;border-radius:8px;max-height:30vh;overflow:auto;flex-shrink:0}
-#ana[hidden]{display:none}
-#ana .strong{color:#fd4;font-weight:700;font-size:19px}#ana .weak{color:#999}#ana .none{color:#666;text-decoration:line-through}
-#ana input{width:100%;margin:6px 0;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}
-#ana button{margin:6px 4px 0 0}#ana p{margin:6px 0 0}
+#bank{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:10px}
+#bank button{background:#0c0c0c;color:#3d3d3d;border:1px solid #1c1c1c;font-size:16px;padding:8px 14px}
 </style>
 </head>
 <body>
@@ -73,8 +69,7 @@ video{width:100%;max-height:34%;background:#000;flex:0 1 auto;min-height:120px}
 <div id="words"><div></div></div>
 <video id="v" playsinline></video>
 <div id="now"><div id="a">영상과 자막 파일을 열어주세요</div><div id="b"></div></div>
-<div class="row"><button id="wm">🔤 단어 모드</button><button id="wn">+1 단어</button><button id="listen">🎧 소리 분석</button></div>
-<div id="ana" hidden></div>
+<div class="row"><button id="wm">🔤 단어 모드</button><button id="wn">+1 단어</button></div>
 <div id="msg" role="status"></div>
 <div id="out"></div>
 <div class="row ctl"><input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치"></div>
@@ -141,7 +136,7 @@ const pair=c=>A.length?B.filter(x=>{const m=(x.s+x.e)/2;return m>=c.s&&m<c.e}).m
 function render(){
   $('list').replaceChildren(...main().map((c,i)=>{
     const d=document.createElement('div'),m=document.createElement('small'),k=document.createElement('span');
-    d.className='cue';m.textContent=fmt(start(c))+(heard[anaKey(c)]?' 🎧':'');k.textContent=pair(c);
+    d.className='cue';m.textContent=fmt(start(c));k.textContent=pair(c);
     d.append(m,c.t,k);d.onclick=()=>go(i);return d;
   }));
   mark();drawn=-2;
@@ -161,7 +156,7 @@ const find=t=>{let r=-1;main().forEach((c,i)=>{if(start(c)<=t+.05)r=i});return r
 
 function tick(){
   const t=v.currentTime,L=main(),c=L[cur],mode=$('mode').value;
-  if(!v.paused&&!v.seeking&&!rec&&!listening){
+  if(!v.paused&&!v.seeking&&!rec){
     if(looping&&S!==null){
       const e=end(L[E??S]);
       if(t>=e||v.ended||t<start(L[S])-.5){v.currentTime=Math.max(0,start(L[S]));v.play()}
@@ -332,7 +327,23 @@ function showQuiz(){
     if(!open.has(i)){el.className='blank';el.onclick=()=>{open.add(i)}}
     a.append(el,' ');
   });
+  // 핵심 단어 보기: 약하게 읽는 말은 빼고 최대 5개, 순서는 알파벳순
+  const words=c?c.t.split(/\s+/).filter(Boolean):[],groups=new Map();
+  words.forEach((w,i)=>{
+    const k=w.toLowerCase().replace(/’/g,"'").replace(/[^a-z']/g,'');
+    if(k.length<2||WEAK.has(k)||SKIP.has(k))return;
+    if(!groups.has(k))groups.set(k,[]);groups.get(k).push(i);
+  });
+  const picks=[...groups].sort((x,y)=>y[0].length-x[0].length).slice(0,5).filter(([,at])=>at.some(i=>!open.has(i))).sort((x,y)=>x[0].localeCompare(y[0]));
+  const bank=document.createElement('div');bank.id='bank';
+  for(const [k,at] of picks){
+    const b=document.createElement('button');b.textContent=k;
+    b.onclick=e=>{e.stopPropagation();at.forEach(i=>open.add(i))};
+    bank.append(b);
+  }
+  a.append(bank);
 }
+const SKIP=new Set("is so not no this that these those there here what who how it's i'm i'll you're we're they're just very really too oh um uh yeah".split(' '));
 function show(text){
   const key=hint+text;if(key===shown)return;shown=key;
   const a=$('a');
@@ -474,91 +485,6 @@ $('wn').onclick=()=>{
   for(let i=0;i<n;i++)if(!open.has(i)){open.add(i);break}
 };
 $('clear').onclick=()=>{S=E=null;looping=false;setQuiz(false);$('mode').value='flow';$('mode').onchange();held=-1;mark();say('초기화했습니다')};
-// 실제 음성 분석: 누른 문장만 녹음해 Gemini에 보냄
-const MODEL='gemini-3.5-flash-lite';
-let listening=false,anaCue=null;
-const heard=load('ana',{});
-function anaKey(c){return vkey+'|'+c.s+'|'+c.t}
-const gkey=()=>{try{return localStorage.getItem('gkey')||''}catch(e){return ''}};
-function panel(...els){const box=$('ana');box.hidden=false;box.replaceChildren(...els)}
-const para=(text,cls)=>{const x=document.createElement('p');x.textContent=text;if(cls)x.className=cls;return x};
-function askKey(msg,c){
-  const input=document.createElement('input');input.type='password';input.placeholder='Gemini API 키 붙여넣기';
-  panel(para(msg),input,item('저장하고 분석',()=>{const k=input.value.trim();if(!k)return;try{localStorage.setItem('gkey',k)}catch(e){}analyze(c,true)}),item('닫기',()=>$('ana').hidden=true));
-}
-function showAna(c,d){
-  const line=document.createElement('div');
-  for(const x of d.words||[]){const span=document.createElement('span');span.className=['strong','weak','none'].includes(x.level)?x.level:'weak';span.textContent=x.w;line.append(span,' ')}
-  panel(line,para('핵심 흐름: '+(d.flow||'-'),'strong'),para(d.tip||''),para('노랑=강조 · 회색=약하게 · 취소선=거의 안 들림 (AI 추정이라 틀릴 수 있음)','weak'),
-    item('다시 분석',()=>analyze(c,true)),item('닫기',()=>$('ana').hidden=true));
-}
-async function capture(c){
-  if(!ac){ac=new AudioContext();dest=ac.createMediaStreamDestination();const src=ac.createMediaElementSource(v);src.connect(dest);src.connect(ac.destination)}
-  await ac.resume();
-  const speed=v.playbackRate,volume=v.volume,from=Math.max(0,start(c)-.15),until=Math.min(v.duration,end(c)+.15);
-  listening=true;
-  try{
-    v.pause();v.playbackRate=1;v.volume=1;
-    await new Promise(ok=>{v.addEventListener('seeked',ok,{once:true});v.currentTime=from});
-    const r=new MediaRecorder(dest.stream),parts=[];
-    r.ondataavailable=e=>parts.push(e.data);
-    const stopped=new Promise(ok=>r.onstop=ok);
-    r.start();
-    try{
-      await v.play();
-      await new Promise((ok,no)=>{const id=setInterval(()=>{
-        if(v.currentTime>=until||v.ended){clearInterval(id);ok()}
-        else if(v.paused||document.hidden){clearInterval(id);no(new Error('녹음이 중간에 멈췄습니다'))}
-      },30)});
-    }finally{r.stop();await stopped;v.pause()}
-    return new Blob(parts,{type:r.mimeType});
-  }finally{v.playbackRate=speed;v.volume=volume;listening=false}
-}
-// 16kHz 모노 WAV로 변환
-async function toWav(blob){
-  const audio=await ac.decodeAudioData(await blob.arrayBuffer());
-  const off=new OfflineAudioContext(1,Math.ceil(audio.duration*16000),16000),src=off.createBufferSource();
-  src.buffer=audio;src.connect(off.destination);src.start();
-  const data=(await off.startRendering()).getChannelData(0),view=new DataView(new ArrayBuffer(44+data.length*2));
-  const txt=(o,t)=>[...t].forEach((ch,i)=>view.setUint8(o+i,ch.charCodeAt(0)));
-  txt(0,'RIFF');view.setUint32(4,36+data.length*2,true);txt(8,'WAVEfmt ');view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
-  view.setUint32(24,16000,true);view.setUint32(28,32000,true);view.setUint16(32,2,true);view.setUint16(34,16,true);txt(36,'data');view.setUint32(40,data.length*2,true);
-  data.forEach((x,i)=>view.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
-  let bin='';new Uint8Array(view.buffer).forEach(b=>bin+=String.fromCharCode(b));
-  return btoa(bin);
-}
-async function analyze(c,again){
-  if(listening||rec)return;
-  anaCue=c;
-  const id=anaKey(c);
-  if(heard[id]&&!again)return showAna(c,heard[id]);
-  const key=gkey();
-  if(!key)return askKey('처음 한 번만 필요합니다. aistudio.google.com/apikey 에서 키를 복사해 붙여넣으세요.',c);
-  if(v.readyState<1)return say('영상을 먼저 열어주세요');
-  try{
-    panel(para('🎧 듣는 중…'));
-    const wav=await toWav(await capture(c));
-    panel(para('AI가 분석하는 중…'));
-    const prompt=`Listen to this movie audio clip. Subtitle: "${c.t.replace(/\n/g,' ')}". For each subtitle word in order, judge only from what you actually hear: "strong" (stressed, clear), "weak" (reduced, quick), "none" (barely or not audible). Do not guess from grammar or spelling. Return JSON {"words":[{"w":"word","level":"strong|weak|none"}],"flow":"the key words to remember, joined by →","tip":"one short Korean sentence on how it sounds"}`;
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'audio/wav',data:wav}}]}],generationConfig:{responseMimeType:'application/json'}})});
-    const body=await r.json();
-    if(!r.ok){
-      const m=body.error?.message||String(r.status);
-      if(r.status==401||r.status==403||/api key/i.test(m))return askKey('키를 확인해주세요: '+m,c);
-      throw new Error(r.status==429?'무료 사용 한도를 넘었습니다. 잠시 후 다시 해주세요.':m);
-    }
-    const d=JSON.parse((body.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join(''));
-    if(!d.words?.length)throw new Error('분석 결과가 비어 있습니다');
-    heard[id]=d;store('ana',heard);render();showAna(c,d);
-  }catch(e){panel(para('분석하지 못했습니다: '+e.message),item('다시 시도',()=>analyze(c,true)),item('닫기',()=>$('ana').hidden=true))}
-}
-$('listen').onclick=()=>{
-  const i=cur>=0?cur:find(v.currentTime);
-  if(!A.length||i<0)return say('영상과 영어 자막을 열고 문장을 선택해주세요');
-  cur=i;analyze(A[i]);
-};
-setInterval(()=>{if(!$('ana').hidden&&!listening&&main()[cur]!==anaCue)$('ana').hidden=true},300);
 render();
 {
   const sub=load('subs',null),last=load('last',null);
