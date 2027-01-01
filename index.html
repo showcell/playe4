@@ -39,31 +39,37 @@ video{display:block;width:100%;max-height:34vh;min-height:180px;background:#000}
 #items button,#menu button{display:block;width:calc(100% - 16px);margin:6px 8px;padding:15px;text-align:left;word-break:break-all}
 #items p{margin:10px 12px;color:#999}
 #out{display:flex;gap:4px;padding:0 8px}
+#clipbox,#words{height:0;position:relative;z-index:2}
+#clip{position:absolute;top:6px;left:6px;padding:6px 10px;font-size:13px;background:#8c2f39d9}
+#words div{left:auto;right:6px}
+.play{grid-auto-flow:row;grid-template-columns:64px 64px 1fr}.play button,.play select{background:#1e6b3a;padding:9px 2px}
+.subs button,#study button{background:#15171b;color:#666;border:1px solid #2a2d33}
+.subs button.on,#study button.on{background:#e8edf5;color:#000;border-color:#fff;box-shadow:none;font-weight:700}
+#study{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin:2px 8px 4px;padding:8px;border:1px solid #806b00;border-radius:10px}
+#study button{font-size:13px;padding:10px 2px}
+#now.nopos #a .q,#now.nopos #bank span{border-bottom-color:transparent}#now.nopos #a .q.blank{border-bottom:2px solid #666}
+#menu input{display:block;width:calc(100% - 16px);margin:12px 8px;padding:14px;background:#111;color:#eee;border:1px solid #8c2f39;border-radius:8px;font:inherit}
 </style>
 </head>
 <body>
 <input type="file" id="fv" multiple><input type="file" id="fa" accept=".srt,.smi,.vtt"><input type="file" id="fb" accept=".srt,.smi,.vtt">
 <div id="lib" hidden><div class="row r0"><button id="findv">🔎 영상 찾기</button><button id="pick">폴더 변경</button><button id="files">파일 선택</button><button id="libx">닫기</button></div><div id="items"></div></div>
 <div id="menu" hidden></div>
-<div class="row r0"><button id="open">📁 영상 열기</button><button id="suba">영어 자막</button><button id="subb">한글 자막</button></div>
-<div class="row r1">
-<select id="rate" aria-label="배속"><option value="0.5">x0.5</option><option value="0.75">x0.75</option><option value="1" selected>x1</option><option value="1.25">x1.25</option><option value="1.5">x1.5</option></select>
-<button id="play">▶</button>
-<select id="mode" aria-label="모드"><option value="loop" selected>🔁 반복</option><option value="flow">계속 재생</option></select>
-<button id="clear">초기화</button>
-</div>
+<div class="row r0"><button id="open">📁 영상 선택</button><button id="suba">영어 자막</button><button id="subb">한글 자막</button></div>
 <select id="count" hidden><option value="0">무한</option></select>
+<div id="clipbox"><button id="clip">🎬 클립 저장</button></div>
 <div id="words"><div></div></div>
 <video id="v" playsinline></video>
 <input type="range" id="seek" min="0" max="1000" value="0" aria-label="재생 위치">
 <div id="time"></div>
 <div id="now"><div id="a">영상 열기를 눌러주세요</div><div id="b"></div></div>
-<div class="row r2"><button id="ta" class="on">영어</button><button id="tb" class="on">한글</button><button id="wm">📖 공부 모드</button></div>
-<div class="row r3"><button id="h0" class="on">힌트 없음</button><button id="h1">1차 힌트</button><button id="h2">2차 힌트</button><button id="wn">+1 단어</button></div>
-<div class="row r4"><button id="prev">⏮ 이전</button><button id="again">↺ 다시</button><button id="next">다음 ⏭</button><button id="clip">🎬 클립 저장</button></div>
-<div class="row"><input id="memo" placeholder="클립 메모 (선택)" maxlength="60" autocomplete="off"></div>
+<div class="row play"><select id="rate" aria-label="배속"><option value="0.5">x0.5</option><option value="0.75">x0.75</option><option value="1" selected>x1</option><option value="1.25">x1.25</option><option value="1.5">x1.5</option></select><button id="play">▶</button><select id="mode" aria-label="모드"><option value="loop" selected>🔁 문장 반복</option><option value="flow">➡ 계속 재생</option></select></div>
+<div class="row subs"><button id="ta" class="on">영어자막</button><button id="tb" class="on">한글자막</button><button id="wm">📖 공부모드</button></div>
+<div id="study" hidden><button id="study_on">공부모드 OFF</button><button data-o="h1">힌트1 · 첫 글자</button><button data-o="h2">힌트2 · 단어 보기</button><button data-o="pos">동사·명사 밑줄</button><button data-o="comma">컴마 부분 보이기</button><button data-o="interj">감탄사 보이기</button></div>
+<div class="row r4"><button id="prev">⏮ 이전자막</button><button id="again">↺ 다시듣기</button><button id="next">다음자막 ⏭</button></div>
 <div id="msg" role="status"></div>
 <div id="out"></div>
+<input type="hidden" id="memo">
 <div class="row"><button id="full">📜 전체 자막 보기</button></div>
 <div id="list" hidden></div>
 <script>/* compromise (MIT License) */
@@ -296,15 +302,20 @@ const WEAK=new Set('a an the to of for and or but as at in on from with that tha
 let quiz=false,open=new Set(),quizCue=null;
 function showQuiz(){
   const c=A[cur];
-  if(c!==quizCue){quizCue=c;open=new Set();setLevel(0)}
-  const key='q'+cur+':'+level+':'+[...open].join();if(key===shown)return;shown=key;
+  if(c!==quizCue){quizCue=c;open=new Set()}
+  const key='q'+cur+':'+JSON.stringify(opt)+[...open].join();if(key===shown)return;shown=key;
   const a=$('a');a.replaceChildren();
   const tags=c?pos(c.t):[];
+  // 처음부터 보여줄 어절: 컴마가 붙은 말, 감탄사
+  const free=new Set();
+  (c?c.t.split(/\s+/).filter(Boolean):[]).forEach((w,i)=>{
+    if((opt.comma&&w.includes(','))||(opt.interj&&INTERJ.has(w.toLowerCase().replace(/[^a-z]/g,''))))free.add(i);
+  });
   (c?c.t.split(/\s+/).filter(Boolean):[]).forEach((w,i)=>{
     const el=document.createElement('span');el.textContent=w;
-    el.className='q '+(tags[i]||'')+(open.has(i)?'':' blank');
-    el.onclick=()=>flip([i]);
-    const m=level&&!open.has(i)&&w.match(/[A-Za-z0-9]/);
+    const shownWord=open.has(i)||free.has(i);el.className='q '+(tags[i]||'')+(shownWord?'':' blank');
+    if(!free.has(i))el.onclick=()=>flip([i]);
+    const m=opt.h1&&!shownWord&&w.match(/[A-Za-z0-9]/);
     if(m){const h=document.createElement('span');h.className='h';h.textContent=m[0];el.replaceChildren(w.slice(0,m.index),h,w.slice(m.index+1))}
     a.append(el,' ');
   });
@@ -312,7 +323,7 @@ function showQuiz(){
   const words=c?c.t.split(/\s+/).filter(Boolean):[],groups=new Map();
   words.forEach((w,i)=>{
     const k=w.toLowerCase().replace(/’/g,"'").replace(/[^a-z']/g,'');
-    if(k.length<2||WEAK.has(k)||SKIP.has(k))return;
+    if(free.has(i)||k.length<2||WEAK.has(k)||SKIP.has(k))return;
     if(!groups.has(k))groups.set(k,[]);groups.get(k).push(i);
   });
   const picks=[...groups].sort((x,y)=>y[0].length-x[0].length).slice(0,5).sort((x,y)=>x[0].localeCompare(y[0]));
@@ -323,15 +334,9 @@ function showQuiz(){
     b.onclick=e=>{e.stopPropagation();flip(at)};
     bank.append(b);
   }
-  if(level==2)a.append(bank);
+  if(opt.h2)a.append(bank);
 }
 const SKIP=new Set("is so not no this that these those there here what who how it's i'm i'll you're we're they're just very really too oh um uh yeah".split(' '));
-function setLevel(n){level=n;[0,1,2].forEach(i=>$('h'+i).classList.toggle('on',i==n))}
-for(const n of [0,1,2])$('h'+n).onclick=()=>{
-  if(!quiz)setQuiz(true);
-  if(!quiz)return;
-  showQuiz();setLevel(n);
-};
 // 누르면 공개, 다시 누르면 가림
 function flip(list){const all=list.every(i=>open.has(i));list.forEach(i=>all?open.delete(i):open.add(i))}
 // 품사 추정: 어절마다 v(동사) 또는 n(명사)
@@ -496,18 +501,37 @@ addEventListener('keydown',e=>{
 });
 function setQuiz(on){
   if(on&&!A.length)return say('영어 자막을 먼저 열어주세요');
-  quiz=on;shown=null;quizCue=null;setLevel(0);$('wm').classList.toggle('on',on);$('list').classList.toggle('quiz',on);
-  if(on)say('1차=첫 글자 · 2차=핵심 단어 보기 · 분홍=동사, 하늘색=명사');
+  quiz=on;shown=null;quizCue=null;$('wm').classList.toggle('on',on);$('study_on').classList.toggle('on',on);$('study_on').textContent='공부모드 '+(on?'ON':'OFF');$('list').classList.toggle('quiz',on);
+  if(on)say('분홍 실선=동사 · 하늘색 점선=명사');
 }
-$('wm').onclick=()=>setQuiz(!quiz);
-$('wn').onclick=()=>{
-  if(!quiz)setQuiz(true);
-  if(!quiz||cur<0)return;
-  showQuiz();
-  const n=A[cur].t.split(/\s+/).filter(Boolean).length;
-  for(let i=0;i<n;i++)if(!open.has(i)){open.add(i);break}
+const INTERJ=new Set('oh uh um yeah yes no hey hi hello wow okay ok well ah huh hmm ha whoa oops ouch yay man dude please yo eh aw'.split(' '));
+let opt={h1:false,h2:false,pos:true,comma:true,interj:false};
+try{opt={...opt,...JSON.parse(localStorage.getItem('opt'))}}catch(e){}
+function paint(){
+  $('study').querySelectorAll('[data-o]').forEach(b=>b.classList.toggle('on',!!opt[b.dataset.o]));
+  $('now').classList.toggle('nopos',!opt.pos);
+}
+$('study').querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{
+  const k=b.dataset.o;opt[k]=!opt[k];
+  try{localStorage.setItem('opt',JSON.stringify(opt))}catch(e){}
+  paint();shown=null;
+  if(!quiz&&opt[k]&&k!='pos')setQuiz(true);
+});
+$('wm').onclick=()=>$('study').hidden=!$('study').hidden;
+$('study_on').onclick=()=>setQuiz(!quiz);
+paint();
+const startClip=$('clip').onclick;
+$('clip').onclick=()=>{
+  if(rec)return startClip();
+  if(!v.videoWidth)return say('영상을 먼저 열어주세요');
+  v.pause();
+  const menu=$('menu'),close=()=>menu.hidden=true,run=text=>{close();$('memo').value=text;startClip()};
+  menu.replaceChildren(item('💾 그냥 저장',()=>run('')),item('📝 메모 후 저장',()=>{
+    const input=document.createElement('input');input.placeholder='클립 메모';input.maxLength=60;
+    menu.replaceChildren(input,item('저장',()=>run(input.value)),item('취소',close));input.focus();
+  }),item('취소',close));
+  menu.hidden=false;
 };
-$('clear').onclick=()=>{S=E=null;looping=false;setQuiz(false);$('mode').value='loop';$('mode').onchange();held=-1;mark();say('초기화했습니다')};
 render();
 {
   const sub=load('subs',null),last=load('last',null);
